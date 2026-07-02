@@ -1,6 +1,7 @@
 # Care Across Conditions: Healthcare Utilization in Malignant and Benign Cancer Patients
 
 **UCLA DataFest 2026 | Team: Trial and Errors (TE)**
+
 Brooke Franaszek, Vivian Meng, Kalila Putri, Carly Quach
 
 ## Overview
