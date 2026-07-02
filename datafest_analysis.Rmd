@@ -1,0 +1,411 @@
+---
+title: "DataFest_Analysis"
+author: "Team Trial and Errors (TE)"
+date: "2026-05-02"
+output: pdf_document
+---
+
+# Libraries
+```{r}
+library(dplyr)
+library(stringr)
+library(tidyr)
+library(ggplot2)
+library(MASS)
+library(car)
+```
+
+
+# CSV files
+```{r}
+diagnosis<- read.csv("diagnosis.csv")
+patients<- read.csv ("patients.csv")
+sd <- read.csv ("social_determinants.csv")
+departments <- read.csv ("departments.csv")
+```
+
+```{r}
+encounter <-  read.csv ("encounters.csv")
+```
+
+
+# Types Domain
+
+```{r}
+#sd %>%
+#  filter(!is.na(Domain))  %>%
+#  filter (Domain == c("Depression")) %>%
+#  count(AnswerText) %>%
+#  arrange(desc(n))
+
+#sd
+```
+
+
+```{r}
+PED <- encounter %>%
+  inner_join(diagnosis, by = c("PrimaryDiagnosisKey" = "DiagnosisKey")) %>%
+  inner_join(patients, by = c("PatientDurableKey" = "DurableKey")) %>%
+  arrange(PatientDurableKey, Date)
+
+# Convert date to numeric date (for sorting)
+PED$Date <- as.Date(
+  PED$Date,
+  format = "%m/%d/%Y"
+)
+
+PED
+```
+
+```{r}
+#ED <- inner_join(encounter, diagnosis, by = c("PrimaryDiagnosisKey" = "DiagnosisKey"))
+# inner join
+#Diagnosis_Patients <- inner_join(diagnosis, patients, by = c("DiagnosisKey" = "DurableKey"))
+#PE <- inner_join(patients, encounter, by = c("DurableKey" = "PatientDurableKey")) %>%
+#  arrange(Date)  %>%
+#  arrange(DurableKey) 
+#Diagnosis_Encounter <- inner_join(diagnosis, encounter, by = c("DiagnosisKey" = "PatientDurableKey"))
+```
+
+```{r}
+#diagnosis %>%
+#  filter(str_detect(GroupName, regex("fetal|maternal|breast", ignore_case = TRUE))) %>%
+#  count(GroupName) %>%
+#  arrange(desc(n)) 
+```
+
+Frequency of Visits in paritcluar illness or demographic or clinic
+
+Examine frequency of visits per patient of a specific illness and examine demographics (community, social/economic status, race, etc)
+- For illness take frequency of visits based on illness and take top 5-10 illnesses
+```{r}
+PED <- PED %>%
+  select(-c("AdmissionInstant", "AdmitYear", "AdmitMonth", "AdmitDay", "AdmitHour", 
+            "AdmitMinute", "AdmissionSource", "AdmissionType", "DischargeInstant", 
+            "DischargeYear", "DischargeMonth", "DischargeDay", "DischargeHour", 
+            "DischargeMinute", "IsEdVisit", "IsHospitalAdmission", "IsHospitalOutpatientVisit", 
+            "IsInpatientAdmission", "IsObservation", "IsOutpatientFaceToFaceVisit")) 
+
+PED
+```
+
+
+```{r}
+# Get overall patients
+patient_visits <- PED %>%
+  group_by(PatientDurableKey, FirstRace) %>%
+  summarise(
+    visits = n(),
+    .groups = "drop"
+  ) %>%
+   arrange(desc(visits))
+
+patient_visits
+
+patient_visits %>%
+  group_by(FirstRace) %>%
+  filter(!FirstRace %in% c("Unknown", "Patient Refused", NA)) %>%
+  summarise(avg_visits = mean(visits), .groups = "drop") %>%
+  ggplot(aes(x = reorder(FirstRace, avg_visits), y = avg_visits)) +
+  geom_col() +
+  coord_flip() +
+  labs(title = "Average Hospital Visits by Race",
+       x = "Race",
+       y = "Average Visits")
+```
+
+```{r}
+# Patients w/ maternal care for other fetal problems --> PIVOTED NO LONGER BEING USED
+
+# Filter for "Maternal care for other fetal problems" and sort by patient and date
+PED_maternal <- PED %>%
+  filter (GroupName == "Maternal care for other fetal problems") %>%
+  arrange(PatientDurableKey, Date)
+
+PED_maternal <- PED_maternal %>%
+  arrange(PatientDurableKey, Date) %>%
+  group_by(PatientDurableKey) %>%
+  mutate(
+    days_since_first = as.numeric(
+      Date - min(Date)
+    ),
+    
+    days_since_previous = as.numeric(
+      Date - lag(Date)
+    )
+  ) %>%
+  ungroup() %>%
+  relocate(days_since_first, .after = Date) %>%
+  relocate(days_since_previous, .after = days_since_first)
+
+PED_maternal <- PED_maternal %>%
+  group_by(PatientDurableKey) %>%
+  mutate(
+    visit_count = n()
+  ) %>%
+  ungroup() %>%
+  relocate(visit_count, .after = days_since_previous)
+
+PED_maternal
+```
+
+
+```{r}
+# Patients w/ Maternal care for other fetal problems"
+PED_maternal_count <- PED %>%
+  filter (GroupName == "Maternal care for other fetal problems") %>%
+  group_by(PatientDurableKey, FirstRace) %>%
+  summarise(
+    visits = n(),
+    .groups = "drop"
+  ) %>%
+   arrange(desc(visits))
+
+PED_maternal_count
+
+PED_maternal_count %>%
+  group_by(FirstRace) %>%
+  filter(!FirstRace %in% c("Unknown", "Patient Refused", NA)) %>%
+  summarise(avg_visits = mean(visits), .groups = "drop") %>%
+  ggplot(aes(x = reorder(FirstRace, avg_visits), y = avg_visits)) +
+  geom_col() +
+  coord_flip() +
+  labs(title = "Average Hospital Visits by Race",
+       x = "Race",
+       y = "Average Visits")
+```
+
+
+# Look at men vs. women cancer
+
+```{r}
+cancer <- PED %>%
+  filter(GroupName %in% c("Malignant neoplasm of breast", "Malignant neoplasm of other and unspecified female genital organs", "Benign neoplasm of ovary", "Benign neoplasm of other and unspecified female genital organs", "Other benign neoplasms of uterus", "Benign neoplasm of breast", "Malignant neoplasm of prostate", "Malignant neoplasm of penis", "Malignant neoplasm of other and unspecified male genital organs", "Benign neoplasm of male genital organs")) %>%
+  filter(!SexAssignedAtBirth %in% c("*Unspecified", "Choose not to disclose")) %>%
+  arrange(PatientDurableKey, Date)
+
+cancer <- cancer %>%
+  arrange(PatientDurableKey, Date) %>%
+  group_by(PatientDurableKey) %>%
+  mutate(
+    days_since_first = as.numeric(
+      Date - min(Date)
+    ),
+    
+    days_since_previous = as.numeric(
+      Date - lag(Date)
+    )
+  ) %>%
+  ungroup() %>%
+  relocate(days_since_first, .after = Date) %>%
+  relocate(days_since_previous, .after = days_since_first)
+
+cancer <- cancer %>%
+  group_by(PatientDurableKey) %>%
+  mutate(
+    visit_count = n()
+  ) %>%
+  ungroup() %>%
+  relocate(visit_count, .after = days_since_previous)
+
+cancer <- cancer %>%
+  inner_join(departments, by = c("DepartmentKey" = "DepartmentKey"))
+
+cancer <- cancer %>%
+  dplyr::select(-c("Address", "City", "County", "DepartmentName", "DepartmentSpecialty", 
+            "DepartmentType", "CensusTract"))
+cancer
+
+```
+
+```{r}
+ggplot(
+  cancer %>%
+    filter(!is.na(days_since_previous)),
+  aes(x = days_since_previous,
+      fill = SexAssignedAtBirth,
+      color = SexAssignedAtBirth)
+) +
+  geom_density(alpha = 0.3,
+               linewidth = 1) +
+  labs(
+    title = "Days Between Visits by Sex Assigned at Birth",
+    x = "Days Since Previous Visit",
+    y = "Density"
+  ) +
+  coord_cartesian(xlim = c(0, 250)) +
+  theme_minimal()
+
+t.test(
+  days_since_previous ~ SexAssignedAtBirth,
+  data = cancer %>%
+    filter(!is.na(days_since_previous))
+)
+```
+
+```{r}
+cancer_grouped <- cancer %>%
+  mutate(
+    cancer_category = case_when(
+      str_detect(tolower(GroupName), "malignant") ~ "Malignant",
+      str_detect(tolower(GroupName), "benign") ~ "Benign",
+      TRUE ~ "Other"
+    )
+  )
+
+cancer_grouped
+
+ggplot(
+  cancer_grouped %>%
+    filter(!is.na(days_since_previous)),
+  aes(x = days_since_previous,
+      fill = cancer_category,
+      color = cancer_category)
+) +
+  geom_density(alpha = 0.3,
+               linewidth = 1) +
+  scale_fill_manual(
+    values = c(
+      "Benign" = "skyblue",
+      "Malignant" = "firebrick"
+    )
+  ) +
+  scale_color_manual(
+    values = c(
+      "Benign" = "blue4",
+      "Malignant" = "darkred"
+    )
+  ) +
+  coord_cartesian(xlim = c(0, 250)) +
+  labs(
+    title = "Days Between Visits by Cancer Category",
+    x = "Days Since Previous Visit",
+    y = "Density"
+  ) +
+  theme_minimal()
+
+t.test(
+  days_since_previous ~ cancer_category,
+  data = cancer_grouped %>%
+    filter(!is.na(days_since_previous))
+)
+```
+
+```{r}
+patient_summary <- cancer %>%
+  group_by(PatientDurableKey) %>%
+  summarise(
+    total_visits = n(),
+    SexAssignedAtBirth = first(SexAssignedAtBirth),
+    cancer_type = first(GroupName),
+    .groups = "drop"
+  )
+
+patient_summary2 <- cancer_grouped %>%
+  group_by(PatientDurableKey, GroupName) %>%
+  summarise(
+    total_visits = n(),
+    SexAssignedAtBirth = first(SexAssignedAtBirth),
+    cancer_category = cancer_category,
+    .groups = "drop"
+  )
+
+patient_summary
+
+summary(aov(total_visits ~ factor(cancer_type),
+            data = patient_summary))
+
+t.test(total_visits ~ cancer_category,
+       data = patient_summary2)
+
+
+patient_summary <- cancer %>%
+  group_by(PatientDurableKey, GroupName) %>%
+  summarise(
+    total_visits = n(),
+    .groups = "drop"
+  ) %>%
+  rename(cancer_type = GroupName)
+
+patient_summary
+```
+
+```{r}
+m1 <- aov(
+  total_visits ~ cancer_type,
+  data = patient_summary
+)
+summary(m1)
+
+par(mfrow = c(2, 2))
+plot(m1)
+```
+
+# Heatmap
+
+```{r}
+library(sf)
+library(tigris)
+```
+
+```{r}
+zip_counts <- cancer %>%
+  group_by(PostalCode) %>%
+  summarise(
+    patient_count = n_distinct(PatientDurableKey),
+    .groups = "drop"
+  )
+
+post_code <- cancer_grouped %>%
+  count(PostalCode) %>%
+  arrange(desc(n))
+
+target_zips <- post_code$PostalCode
+
+zip_small <- zip_map %>%
+  filter(ZCTA5CE20 %in% target_zips)
+
+ggplot(zip_small) +
+  geom_sf(aes(fill = patient_count),
+          color = "white",
+          linewidth = 0.2) +
+  scale_fill_viridis_c(
+    trans = "log10",
+    na.value = "grey90"
+  ) +
+  labs(
+    title = "Patient Density by ZIP Code",
+    fill = "Patients"
+  ) +
+  theme_void()
+
+ks_zips <- zctas(year = 2020) %>%
+  filter(
+    substr(ZCTA5CE20, 1, 2) %in% c("66", "67")
+  )
+
+zip_map <- ks_zips %>%
+  left_join(
+    zip_counts,
+    by = c("ZCTA5CE20" = "PostalCode")
+  )
+
+
+
+ggplot(zip_map) +
+  geom_sf(aes(fill = patient_count),
+          color = NA) +
+  scale_fill_viridis_c(
+    option = "plasma",
+    na.value = "grey90"
+  ) +
+  labs(
+    title = "Patient Counts by ZIP Code",
+    fill = "Patients"
+  ) +
+  theme_minimal()
+
+zip_counts
+
+```
+
